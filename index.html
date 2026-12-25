@@ -46,8 +46,8 @@ input{width:9ch;text-transform:uppercase;text-align:center}
 <section id="home" class="panel">
   <p>Eine Person leitet den Tisch und deckt die Karten ab. Alle anderen sehen das live auf ihrem Gerät.</p>
   <button id="new">Neues Spiel leiten</button>
-  <div class="bar"><input id="code" maxlength="4" placeholder="RAUM" aria-label="Raumcode"><button id="watch">Mitschauen</button><button id="chef" class="ghost">Ich bin Chef</button></div>
-  <p id="err" hidden>Der Raumcode hat 4 Buchstaben.</p>
+  <div class="bar"><input id="code" maxlength="6" placeholder="RAUM" autocomplete="off" aria-label="Raumcode"><button id="watch">Mitschauen</button><button id="chef" class="ghost">Ich bin Chef</button></div>
+  <p id="err" hidden>Der Raumcode hat 6 Zeichen.</p>
 </section>
 
 <section id="game" hidden>
@@ -91,13 +91,36 @@ function nextCode(){
   const n=c?ABC.indexOf(c[3])+1:ROUNDS;
   return n<ROUNDS?c.slice(0,3)+ABC[n]:letter()+letter()+letter()+'A';
 }
-const topic = room => 'wortagenten-spiel/v1/'+room;
+// room code: 6 random characters; topic and key are derived from it, the broker only sees encrypted data
+const CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const newRoom = () => Array.from(crypto.getRandomValues(new Uint8Array(6)),b=>CHARS[b%32]).join('');
+const enc = new TextEncoder(), dec = new TextDecoder();
+let secret = null, queue = Promise.resolve();
+async function derive(room){
+  const base=await crypto.subtle.importKey('raw',enc.encode(room),'PBKDF2',false,['deriveBits']);
+  const bits=new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:enc.encode('wortagenten/v2'),iterations:200000},base,384));
+  return{topic:'wortagenten-spiel/v2/'+Array.from(bits.slice(0,16),b=>b.toString(16).padStart(2,'0')).join(''),
+    key:await crypto.subtle.importKey('raw',bits.slice(16),'AES-GCM',false,['encrypt','decrypt'])};
+}
+async function seal(text,key){
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const data=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(text)));
+  return btoa(String.fromCharCode(...iv,...data));
+}
+async function unseal(text,key){
+  const raw=Uint8Array.from(atob(text),c=>c.charCodeAt(0));
+  return dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:raw.slice(0,12)},key,raw.slice(12)));
+}
+function send(msg){
+  const c=client,k=secret;if(!c||!k)return;
+  queue=queue.then(async()=>c.publish(k.topic,await seal(msg,k.key),{retain:true,qos:1})).catch(()=>{});
+}
 function load(state){Object.assign(s,{deal:state.deal,covers:state.covers},deal(state.deal));picked=null;render()}
 function store(){ // only the leader writes
   if(s.role!=='lead')return;
   const msg=JSON.stringify({deal:s.deal,covers:s.covers});
   try{localStorage.setItem('wa-room-'+s.room,msg);localStorage.setItem('wa-last',s.deal)}catch(e){}
-  last=s.deal;client?.publish(topic(s.room),msg,{retain:true,qos:1});
+  last=s.deal;send(msg);
 }
 function parse(text){
   try{const v=JSON.parse(text);
@@ -107,14 +130,20 @@ function parse(text){
     return{deal:v.deal,covers};
   }catch(e){return null}
 }
-function connect(){
-  client?.end(true);
+async function connect(){
+  client?.end(true);client=null;secret=null;
   if(!window.mqtt){$('net').textContent='⚠️ Keine Verbindung';return}
   $('net').textContent='verbinde …';
+  const game=s,k=await derive(game.room);
+  if(s!==game)return;
+  secret=k;
   const c=client=mqtt.connect('wss://broker.hivemq.com:8884/mqtt',{reconnectPeriod:2000});
-  c.on('connect',()=>{$('net').textContent='🟢 live';if(s.role==='lead')store();else c.subscribe(topic(s.room),{qos:1})});
+  c.on('connect',()=>{$('net').textContent='🟢 live';if(s.role==='lead')store();else c.subscribe(k.topic,{qos:1})});
   c.on('close',()=>{if(client===c)$('net').textContent='🔴 getrennt'});
-  c.on('message',(t,m)=>{const v=parse(m.toString());if(v&&s&&s.role!=='lead'&&t===topic(s.room))load(v)});
+  c.on('message',(t,m)=>{queue=queue.then(async()=>{
+    const v=parse(await unseal(m.toString(),k.key));
+    if(v&&s===game&&s.role!=='lead'&&t===k.topic)load(v);
+  }).catch(()=>{})});
 }
 function start(room,role){
   s={room,role,chef:role==='chef',covers:{},words:null};picked=null;
@@ -179,15 +208,15 @@ function render(){
   $('status').textContent=(s.chef?'Geheim! ':'')+LABEL[s.start]+' fängt an (9 Karten), '+LABEL[o]+' hat 8.';
   $('status').className='badge '+s.start;
 }
-const typed = () => {const c=$('code').value.trim().toUpperCase(),ok=/^[A-Z]{4}$/.test(c);$('err').hidden=ok;return ok?c:null};
-$('new').onclick=()=>start(letter()+letter()+letter()+letter(),'lead');
+const typed = () => {const c=$('code').value.trim().toUpperCase(),ok=/^[A-HJ-NP-Z2-9]{6}$/.test(c);$('err').hidden=ok;return ok?c:null};
+$('new').onclick=()=>start(newRoom(),'lead');
 $('next').onclick=()=>{load({deal:nextCode(),covers:{}});store()};
 $('watch').onclick=()=>{const c=typed();if(c)start(c,'watch')};
 $('chef').onclick=()=>{const c=typed();if(c)start(c,'chef')};
 $('back').onclick=menu;
 $('share').onclick=()=>{const u=location.origin+location.pathname+'#'+s.room;
   navigator.clipboard.writeText(u).then(()=>$('share').textContent='Kopiert ✓',()=>$('share').textContent=u)};
-function route(){const m=location.hash.match(/^#([A-Z]{4})(?:-(lead|chef|watch))?$/);
+function route(){const m=location.hash.match(/^#([A-HJ-NP-Z2-9]{6})(?:-(lead|chef|watch))?$/);
   if(m&&m[2])start(m[1],m[2]);else{menu();if(m)$('code').value=m[1]}}
 addEventListener('hashchange',route);
 route();
