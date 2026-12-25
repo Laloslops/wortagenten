@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wortagenten</title>
+<meta name="claude:search" content="Wortagenten ist ein Wort-Ratespiel für zwei Teams mit 25 Karten, ähnlich dem Spielprinzip von Codenames. Ein Gerät zeigt das Spielfeld, die beiden Chefs sehen auf ihren Handys mit demselben Rundencode die geheimen Farben.">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;background:#1f4a37 radial-gradient(circle at 50% 35%,#2f6b50,#17382a) fixed;color:#f4efe4;min-height:100vh;padding:10px;display:flex;flex-direction:column;align-items:center;gap:10px}
+h1{font-size:1.1rem;letter-spacing:.2em;text-transform:uppercase}
+button,input{font:inherit;border-radius:8px;border:0;padding:9px 14px}
+button{background:#efe3c8;color:#222;font-weight:600;cursor:pointer}
+button.ghost{background:transparent;color:#f4efe4;border:1px solid #8fb3a1}
+input{width:9ch;text-transform:uppercase;text-align:center}
+.bar{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;align-items:center}
+.panel{background:#0006;border-radius:14px;padding:20px;max-width:560px;width:100%;display:flex;flex-direction:column;gap:12px;line-height:1.5}
+.panel ol{padding-left:20px}
+#game{display:flex;flex-direction:column;align-items:center;gap:10px;width:100%}
+#grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:clamp(4px,.9vw,10px);width:min(100%,1200px,max(520px,calc((100vh - 230px)*1.55)))}
+.card{position:relative;aspect-ratio:3/2;container-type:inline-size;background:#efe3c8;border:2px solid #5a4a33;border-radius:7px;box-shadow:0 3px 6px #0007;color:#111;user-select:none}
+.card i,.card b{position:absolute;left:6%;right:6%;text-align:center;text-transform:uppercase;font-style:normal;white-space:nowrap;overflow:hidden}
+.card i{top:14%;font-size:8cqw;font-weight:700;color:#7a6a4f;transform:rotate(180deg)}
+.card b{bottom:9%;background:#fff;border:1px solid #b5a27e;border-radius:4px;padding:5% 0;font-size:10cqw}
+.cover{position:absolute;inset:-2px;border-radius:7px;border:3px solid #fff9;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 9px #0009;cursor:grab;touch-action:none}
+.cover svg{height:78%}
+.r{--bg:#c23b2c;background:#c23b2c;color:#fff}.b{--bg:#2563ad;background:#2563ad;color:#fff}.n{--bg:#efe3c8;background:#efe3c8;color:#8a7650}.x{--bg:#0d0d0f;background:#0d0d0f;color:#e8e8ee}
+#tray{display:flex;gap:14px;justify-content:center;position:sticky;bottom:6px;background:#0007;padding:10px 14px;border-radius:14px}
+.stack{position:relative;width:clamp(66px,11vw,120px);aspect-ratio:3/2;border-radius:7px}
+.stack .cover.sel{outline:4px solid #7dffb0}
+.stack span{position:absolute;right:-6px;top:-8px;background:#fff;color:#111;border-radius:12px;font:700 .8rem system-ui;padding:1px 7px;pointer-events:none}
+.ghostcard{position:fixed;width:110px;height:73px;pointer-events:none;z-index:9}
+.ghostcard .cover{transform:rotate(-5deg)}
+.key .card{background:#efe3c8}.key .card.r,.key .card.b,.key .card.n,.key .card.x{aspect-ratio:1/1;display:flex;align-items:center;justify-content:center}
+.key .card.r{background:#c23b2c}.key .card.b{background:#2563ad}.key .card.n{background:#efe3c8}.key .card.x{background:#0d0d0f}
+.key .card b{position:static;background:none;border:0;font-size:12cqw;width:100%}
+.key .done{opacity:.3}
+.badge{padding:5px 14px;border-radius:20px;font-weight:700}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1>Wortagenten</h1>
+
+<section id="home" class="panel">
+  <p>Eine Person leitet den Tisch und deckt die Karten ab. Alle anderen sehen das live auf ihrem Gerät.</p>
+  <button id="new">Neues Spiel leiten</button>
+  <div class="bar"><input id="code" maxlength="4" placeholder="RAUM" aria-label="Raumcode"><button id="watch">Mitschauen</button><button id="chef" class="ghost">Ich bin Chef</button></div>
+  <p id="err" hidden>Der Raumcode hat 4 Buchstaben.</p>
+</section>
+
+<section id="game" hidden>
+  <p id="status"></p>
+  <div id="grid"></div>
+  <div id="tray"></div>
+  <div class="bar">
+    <span>Raum: <strong id="shown"></strong></span>
+    <span id="net"></span>
+    <button id="share" class="ghost">Link kopieren</button>
+    <button id="next" class="ghost">Neue Karten</button>
+    <button id="back" class="ghost">Menü</button>
+  </div>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js"></script>
+<script>
+const WORDS = `Adler Anker Apfel Arm Arzt Auge Bahn Ball Band Bank Bar Bart Bauer Baum Berg Berlin Bett Biene Birne Blatt Blitz Boden Bogen Boot Börse Brand Brille Brücke Brunnen Buch Burg Decke Deutschland Diamant Dieb Dose Drache Draht Eis Elefant Engel Erde Essen Eule Fackel Faden Fahne Falle Feder Feld Fenster Feuer Film Flasche Fliege Flöte Flügel Frosch Fuchs Fuß Gabel Gang Geist Gericht Gift Glas Glocke Gold Grab Gras Gürtel Hafen Hahn Hai Hammer Hand Harz Haus Heft Herz Himmel Hirsch Horn Hotel Hund Hut Igel Insel Jäger Kaffee Kaiser Kamm Kanal Karte Katze Kerze Kette Kiefer Kino Kirche Kiwi Knopf Koch Koffer König Kopf Korb Kran Krebs Kreis Kreuz Krone Kuchen Kugel Lama Lampe Läufer Leiter Licht Linse Löffel Löwe Luft Mantel Mark Markt Mast Maus Messer Mond Mörder Mühle Mund Muschel Nacht Nadel Nagel Nase Netz Note Nuss Ober Oper Orange Ozean Palast Papier Park Pass Pfeife Pferd Pilot Pinsel Pirat Platte Post Puppe Pyramide Rad Rakete Rasen Ring Ritter Rock Rolle Rom Rose Rücken Sack Salz Sand Satz Schale Schalter Schatten Schiff Schild Schirm Schlange Schloss Schlüssel Schnee Schrank Schuh Schule Schwamm Segel Seite Sonne Spiegel Spinne Spion Stab Stadion Stamm Star Staub Steuer Stern Stift Stock Strand Strauß Strom Stuhl Tafel Tanz Taube Tempel Teppich Tisch Tod Ton Tor Torte Turm Uhr Vogel Vulkan Wache Wal Wald Wand Wanze Wasser Welle Welt Wind Wirtschaft Würfel Wurm Wurzel Zahn Zauberer Zelle Zentrum Zug Zylinder Abend Acker Affe Ampel Ananas Anzug Ast Atlas Auto Axt Bach Bäcker Bad Balkon Banane Bass Batterie Bauch Becher Besen Beton Beute Biber Bild Birke Blase Blech Blei Blume Blut Bock Bohne Bombe Bonbon Braut Brei Brett Brief Brot Bruder Brunst Bulle Bürste Bus Busch Butter Chef Chor Clown Dach Dachs Dampf Daumen Deckel Degen Delfin Dirigent Docht Dom Donner Dorf Dreieck Droge Düne Dynamit Ecke Ehre Eiche Eimer Einhorn Eisen Engpass England Ente Erbse Esel Fabrik Fach Falke Farbe Fass Faust Feige Feile Fels Ferien Fessel Fest Fett Fieber Figur Finger Fisch Flagge Flamme Fleck Fleisch Floh Floß Flucht Flur Fluss Form Forscher Frack Frankreich Fracht Frau Fund Funke Futter Gans Garten Gas Gast Gebirge Gehalt Geige Geld Gemälde Genie Gepäck Gesetz Gewehr Giraffe Gitter Gleis Glück Gott Graben Grad Grenze Griff Grill Gruft Gummi Gurke Gut Haar Haken Halle Hals Hamster Handschuh Harfe Hase Haube Hebel Hecht Hecke Heer Held Helm Hemd Henne Herd Herde Hexe Hof Höhle Holz Honig Hose Huf Hügel Huhn Hülse Hummel Humor Hupe Indien Ingenieur Jacke Jagd Jahr Joker Jubel Jura Käfer Käfig Kahn Kakao Kaktus Kalender Kälte Kamel Kamera Kamin Kampf Känguru Kanne Kanone Kante Kapelle Kapitän Kappe Kapsel Karo Karotte Kasse Kasten Kater Kauz Kegel Kehle Keil Keim Keks Kelch Keller Kern Kessel Keule Kind Kinn Kirsche Kissen Kiste Klammer Klang Klappe Klasse Klavier Klee Kleid Klinge Klippe Kloster Klub Knall Knie Knochen Knoten Kobold Kohl Kohle Kolben Komet Kompass Konsul Kontakt Konzert Kopie Koralle Korken Korn Körper Kraft Kragen Kralle Kranz Krater Kraut Krawatte Kreide Krieg Krimi Krippe Kröte Krug Küche Kufe Kuh Kuli Kunst Kupfer Kupplung Kurs Kurve Kuss Küste Kutsche Lachs Lack Laden Lager Lamm Land Lanze Lappen Lärm Laster Latte Laub Lauf Laus Laute Leben Leder Lehrer Leiche Leim Leine Leinwand Leistung Lende Leopard Lerche Leuchte Lexikon Liebe Lied Lift Lilie Linde Linie Lippe Liste Loch Locke Lohn Lok Lorbeer Los Lot Lotse Luchs Lücke Luke Lunge Lupe Magen Magnet Mais Maler Mammut Mandel Mangel Mann Mappe Märchen Marke Marmor Mars Masche Maschine Maske Masse Matte Mauer Maul Medizin Meer Mehl Meile Meister Melone Menü Messe Metall Meter Mexiko Miene Milch Mine Mist Mittel Mode Moder Mohn Mönch Moos Moral Moskau Motor Motte Mücke Müll Münze Muse Muskel Mutter Mütze Nabel Nachbar Nagetier Naht Name Narbe Narr Nebel Neffe Nelke Nerv Nest Neun Niete Nilpferd Nixe Nonne Norden Not Notar Null Nummer Nymphe Oase Obst Ochse Ofen Ohr Öl Oma Onkel Opfer Orden Orgel Orkan Ort Ostern Otter Paar Pacht Päckchen Paddel Paket Palme Panda Panne Panther Panzer Papagei Pappe Paprika Parade Parkett Partei Partie Pate Patient Pauke Pause Pech Pedal Pegel Pein Peitsche Pelz Pendel Perle Person Pest Pfahl Pfanne Pfau Pfeffer Pfeil Pfennig Pfirsich Pflanze Pflaster Pflaume Pflug Pforte Pfosten Pfote Pfund Pfütze Phantom Pickel Pilger Pille Pilz Pinguin Piste Pistole Plage Plan Planet Planke Plastik Platin Platz Pleite Pol Police Polizei Polo Pony Pore Portal Porto Posaune Pranke Preis Presse Priester Prinz Probe Profi Prophet Prosa Prüfung Puck Pudel Puder Puls Pult Pulver Pumpe Punkt Pute Putz Qualle Quelle Quitte Quiz Rabe Rache Rachen Radar Radio Rahmen Rampe Rand Rang Ranke Ranzen Rappe Raps Rasse Rast Rat Rate Ratte Raub Rauch Raum Raupe Rausch Rebe Rechen Rechnung Recht Regal Regel Regen Regie Reh Reibe Reich Reif Reifen Reihe Reim Reis Reise Reiter Reiz Rekord Rente Rest Retter Rettich Revier Rezept Rhein Richter Riegel Riemen Riese Riff Rille Rinde Rind Rippe Riss Ritt Robbe Roboter Rodel Roggen Rohr Roman Röntgen Rost Rotor Rübe Ruder Ruf Ruhe Ruhm Ruine Rum Rumpf Runde Ruß Rüssel Russland Rute Saal Saat Säbel Sache Saft Säge Sahne Saite Salat Salbe Salon Samen Sammler Samt Sänger Sarg Sattel Satan Sau Säule Saum Schach Schacht Schädel Schaf Schal Schall Scham Schande Schanze Schar Schärpe Schatz Schaufel Schaukel Schaum Scheck Scheibe Scheide Schein Scheitel Schelle Schema Schenkel Scherbe Schere Scherz Scheune Schicht Schicksal Schiene Schimmel Schinken Schlaf Schlag Schlamm Schlauch Schleife Schleier Schlitten Schlot Schlucht Schmalz Schmaus Schmerz Schmetterling Schmied Schmuck Schmutz Schnabel Schnalle Schnauze Schnecke Schneider Schnitt Schnitzel Schnur Scholle Schopf Schorf Schoß Schotte Schraube Schreck Schrift Schritt Schrott Schub Schuld Schuppe Schürze Schuss Schütze Schwager Schwalbe Schwan Schwanz Schwarm Schwarte Schweif Schwein Schweiß Schweiz Schwelle Schwert Schwester Schwung Sechs See Seele Segen Sehne Seide Seife Seil Sekt Senf Sense Serie Sessel Sichel Sieb Sieg Siegel Signal Silbe Silber Silo Sinn Sippe Sirene Sitte Sitz Skala Skat Skelett Ski Skizze Sklave Socke Soda Sofa Sohle Sohn Sold Soldat Sole Solo Sommer Sonde Sorge Sorte Soße Spalt Span Spange Spaten Spatz Specht Speck Speer Speiche Speicher Speise Spende Sperre Spesen Spiel Spieß Spinat Spindel Spirale Spitze Splitter Sporn Sport Spott Sprache Spray Spreu Sprosse Spruch Sprung Spuk Spule Spur Staat Stachel Stadt Staffel Stahl Stall Stand Stange Stapel Stärke Start Station Statue Staude Steg Stein Stelle Stelze Stempel Stengel Steppe Stich Stiefel Stiel Stier Stil Stimme Stirn Stoff Stollen Stolz Stopp Storch Stoß Strafe Strahl Strang Straße Strauch Streich Streifen Streik Streit Strich Strick Stroh Strophe Strudel Strumpf Stube Stück Student Stufe Stumpf Stunde Sturm Sturz Stute Stütze Suche Sucht Süden Sumpf Sünde Suppe Tabak Tablette Tacho Tadel Tag Takt Tal Taler Talg Tang Tank Tanne Tante Tapete Tarif Tasche Tasse Taste Tat Tatze Tau Taufe Tausch Taxi Technik Tee Teer Teich Teig Teil Telefon Teller Tempo Tennis Termin Test Teufel Text Theater Theke Thema Thron Tiefe Tiegel Tier Tiger Tinte Tipp Titel Toast Tochter Toilette Tomate Tonne Topf Torf Tour Tracht Trage Träger Tran Träne Tratsch Traube Trauer Traum Treff Treppe Tresen Tresor Treue Tribüne Trichter Trick Trieb Trikot Triller Tritt Triumph Trog Trommel Trompete Tropen Tropfen Trost Trotz Trubel Truhe Trümmer Trumpf Truppe Tube Tuch Tugend Tulpe Tumor Tümpel Tunke Tunnel Tür Turban Turbine Türkei Tusche Tüte Typ Tyrann Ufer Ufo Uniform Unke Unruhe Unwetter Urne Urteil Vampir Vase Vater Veilchen Ventil Verband Verein Verkehr Vers Vertrag Vesper Vetter Vieh Vier Villa Viper Virus Visier Vitrine Volk Volumen Waage Wabe Wachs Wade Waffe Waffel Wagen Waggon Wahl Wahn Waise Waldlauf Walze Wampe Wanne Wappen Ware Wärme Warze Wäsche Watte Webstuhl Wechsel Wecker Wedel Weg Wehr Weib Weiche Weide Weihe Wein Weise Weizen Welpe Wende Werbung Werft Werk Wermut Wert Wespe Weste Westen Wette Wetter Wicht Wickel Widder Wiege Wiese Wiesel Wild Wille Wimper Winde Windel Winkel Winter Winzer Wipfel Wippe Wirbel Wirt Wisch Witwe Witz Woche Woge Wohl Wolf Wolke Wolle Wonne Wort Wrack Wucht Wulst Wunde Wunder Wunsch Würde Wurf Würze Wüste Wut Yacht Yoga Zacke Zahl Zange Zank Zapfen Zaster Zaun Zebra Zeche Zecke Zeder Zehe Zeichen Zeiger Zeile Zeit Zeitung Zelt Zement Zensur Zepter Zettel Zeug Zeuge Zeugnis Ziege Ziegel Ziel Zier Ziffer Zimmer Zimt Zink Zinn Zins Zipfel Zirkel Zirkus Zitat Zitrone Zivil Zoff Zoll Zone Zoo Zopf Zorn Zucker Zufall Zuflucht Zügel Zunder Zunft Zunge Zwang Zweck Zweig Zwerg Zwiebel Zwilling Zwinger Zwirn Zwist`.split(' ');
+const $ = id => document.getElementById(id);
+const ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const ROUNDS = Math.min(ABC.length, Math.floor(WORDS.length/25));
+const count = start => ({r:start==='r'?9:8, b:start==='b'?9:8, n:7, x:1});
+const LABEL = {r:'Rot',b:'Blau',n:'Neutral',x:'Schwarz'};
+const AGENT = '<svg viewBox="0 0 40 40" fill="currentColor"><path d="M12 13q0-10 5-10 1.500 0 3 1.200Q21.500 3 23 3q5 0 5 10z"/><path d="M3 14.500q17-4.500 34 0-17 5-34 0z"/><path d="M12.500 18.500h15V23q-.5 7-7.500 9-7-2-7.500-9z"/><path style="fill:var(--bg)" d="M13 20h6.300v1.500q-.3 3-3.100 3t-3.200-3zm7.700 0H27v1.500q-.4 3-3.200 3t-3.100-3zM19 20h2v1.200h-2z"/><path d="M4 40q1-8 10-10l6 7 6-7q9 2 10 10z"/></svg>';
+const SKULL = '<svg viewBox="0 0 40 40" fill="currentColor"><path d="M20 3C10 3 7 12 7 20q0 7-2 11 5 0 8-2l7 8 7-8q3 2 8 2-2-4-2-11C33 12 30 3 20 3z"/><path style="fill:var(--bg)" d="M11.500 17q8.500-4 17 0-1 8-8.500 8t-8.500-8z"/><path style="fill:#ff3b30" d="M13.500 18.500l5 1.800q-2.500 2.200-5-1.800zm13 0l-5 1.800q2.500 2.200 5-1.800z"/></svg>';
+const CIVIL = '<svg viewBox="0 0 40 40" fill="currentColor"><circle cx="20" cy="14" r="8"/><path d="M6 38q0-13 14-13t14 13z"/></svg>';
+let s = null, picked = null;
+
+function rng(str){let h=2166136261;for(const c of str){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}
+  return()=>{h=h+0x6D2B79F5|0;let t=Math.imul(h^h>>>15,1|h);t^=t+Math.imul(t^t>>>7,61|t);return((t^t>>>14)>>>0)/4294967296}}
+function shuffle(a,r){for(let i=a.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+// first 3 letters = shuffled deck, 4th = which 25 of it: no repeats within one deck
+function deal(code){const n=Math.max(0,ABC.indexOf(code[3]))%ROUNDS;
+  const words=shuffle([...WORDS],rng(code.slice(0,3))).slice(n*25,n*25+25), r=rng(code+'key');
+  const start=r()<.5?'r':'b',other=start==='r'?'b':'r';
+  return{words,start,key:shuffle([...Array(9).fill(start),...Array(8).fill(other),...Array(7).fill('n'),'x'],r)}}
+const letter = () => ABC[Math.random()*ABC.length|0];
+let last = null, client = null;
+function nextCode(){
+  let c=last;try{c=localStorage.getItem('wa-last')||c}catch(e){}
+  const n=c?ABC.indexOf(c[3])+1:ROUNDS;
+  return n<ROUNDS?c.slice(0,3)+ABC[n]:letter()+letter()+letter()+'A';
+}
+const topic = room => 'wortagenten-spiel/v1/'+room;
+function load(state){Object.assign(s,{deal:state.deal,covers:state.covers},deal(state.deal));picked=null;render()}
+function store(){ // only the leader writes
+  if(s.role!=='lead')return;
+  const msg=JSON.stringify({deal:s.deal,covers:s.covers});
+  try{localStorage.setItem('wa-room-'+s.room,msg);localStorage.setItem('wa-last',s.deal)}catch(e){}
+  last=s.deal;client?.publish(topic(s.room),msg,{retain:true,qos:1});
+}
+function parse(text){
+  try{const v=JSON.parse(text);
+    if(!/^[A-Z]{4}$/.test(v.deal))return null;
+    const covers={};
+    for(const [i,t] of Object.entries(v.covers||{}))if(+i>=0&&+i<25&&['r','b','n','x'].includes(t))covers[+i]=t;
+    return{deal:v.deal,covers};
+  }catch(e){return null}
+}
+function connect(){
+  client?.end(true);
+  if(!window.mqtt){$('net').textContent='⚠️ Keine Verbindung';return}
+  $('net').textContent='verbinde …';
+  const c=client=mqtt.connect('wss://broker.hivemq.com:8884/mqtt',{reconnectPeriod:2000});
+  c.on('connect',()=>{$('net').textContent='🟢 live';if(s.role==='lead')store();else c.subscribe(topic(s.room),{qos:1})});
+  c.on('close',()=>{if(client===c)$('net').textContent='🔴 getrennt'});
+  c.on('message',(t,m)=>{const v=parse(m.toString());if(v&&s&&s.role!=='lead'&&t===topic(s.room))load(v)});
+}
+function start(room,role){
+  s={room,role,chef:role==='chef',covers:{},words:null};picked=null;
+  history.replaceState(null,'','#'+room+'-'+role);
+  $('home').hidden=true;$('game').hidden=false;
+  if(role==='lead'){
+    let v=null;try{v=parse(localStorage.getItem('wa-room-'+room))}catch(e){}
+    load(v||{deal:nextCode(),covers:{}});
+  }else render();
+  connect();
+}
+function menu(){client?.end(true);client=null;s=null;history.replaceState(null,'',location.pathname);$('home').hidden=false;$('game').hidden=true}
+
+function cover(t,from){
+  const d=document.createElement('div');d.className='cover '+t;d.innerHTML=t==='x'?SKULL:t==='n'?CIVIL:AGENT;
+  d.setAttribute('aria-label',LABEL[t]);d.onpointerdown=e=>drag(e,t,from,d);return d;
+}
+const free = t => count(s.start)[t]-Object.values(s.covers).filter(v=>v===t).length;
+function put(t,from,to){ // from: card index or null (tray); to: card index or null (take away)
+  if(to!==null&&s.covers[to]&&to!==from)return;
+  if(from!==null)delete s.covers[from];
+  if(to!==null)s.covers[to]=t;
+  picked=null;store();render();
+}
+function drag(e,t,from,el){
+  e.preventDefault();e.stopPropagation();
+  const x0=e.clientX,y0=e.clientY;let g=null;
+  const move=ev=>{
+    if(!g){if(Math.hypot(ev.clientX-x0,ev.clientY-y0)<6)return;
+      g=document.createElement('div');g.className='ghostcard';g.append(cover(t,null));document.body.append(g);if(from!==null)el.style.opacity=.2}
+    g.style.left=ev.clientX-55+'px';g.style.top=ev.clientY-36+'px';
+  };
+  const stop=ev=>{
+    removeEventListener('pointermove',move);removeEventListener('pointerup',stop);removeEventListener('pointercancel',stop);
+    if(ev.type==='pointercancel'){g?.remove();render();return}
+    if(g){g.remove();const c=document.elementFromPoint(ev.clientX,ev.clientY)?.closest('#grid .card');put(t,from,c?+c.dataset.i:null)}
+    else if(from!==null)put(t,from,null);
+    else{picked=picked===t?null:t;render()}
+  };
+  addEventListener('pointermove',move);addEventListener('pointerup',stop);addEventListener('pointercancel',stop);
+}
+function render(){
+  const lead=s.role==='lead';
+  $('shown').textContent=s.room;
+  $('tray').hidden=$('next').hidden=!lead;
+  $('grid').parentElement.classList.toggle('key',s.chef);
+  if(!s.words){$('grid').replaceChildren();$('tray').replaceChildren();$('status').className='';$('status').textContent='Warte auf die Spielleitung … Stimmt der Raumcode?';return}
+  $('grid').replaceChildren(...s.words.map((word,i)=>{
+    const c=document.createElement('div');c.className='card';c.dataset.i=i;
+    const b=document.createElement('b');b.textContent=word;
+    if(word.length>9)b.style.fontSize=(s.chef?105:90)/word.length+'cqw';
+    if(s.chef){c.classList.add(s.key[i]);if(s.covers[i])c.classList.add('done');c.append(b)}
+    else{const a=document.createElement('i');a.textContent=word;c.append(a,b);
+      if(s.covers[i]){const d=cover(s.covers[i],i);if(!lead){d.onpointerdown=null;d.style.cursor='default'}c.append(d)}
+      else if(lead)c.onclick=()=>{if(picked&&free(picked)>0)put(picked,null,i)}}
+    return c}));
+  $('tray').replaceChildren(...(lead?Object.keys(count(s.start)):[]).map(t=>{
+    const d=document.createElement('div');d.className='stack';
+    if(free(t)>0){const c=cover(t,null);if(picked===t)c.classList.add('sel');const n=document.createElement('span');n.textContent=free(t);d.append(c,n)}
+    return d}));
+  const o=s.start==='r'?'b':'r';
+  $('status').textContent=(s.chef?'Geheim! ':'')+LABEL[s.start]+' fängt an (9 Karten), '+LABEL[o]+' hat 8.';
+  $('status').className='badge '+s.start;
+}
+const typed = () => {const c=$('code').value.trim().toUpperCase(),ok=/^[A-Z]{4}$/.test(c);$('err').hidden=ok;return ok?c:null};
+$('new').onclick=()=>start(letter()+letter()+letter()+letter(),'lead');
+$('next').onclick=()=>{load({deal:nextCode(),covers:{}});store()};
+$('watch').onclick=()=>{const c=typed();if(c)start(c,'watch')};
+$('chef').onclick=()=>{const c=typed();if(c)start(c,'chef')};
+$('back').onclick=menu;
+$('share').onclick=()=>{const u=location.origin+location.pathname+'#'+s.room;
+  navigator.clipboard.writeText(u).then(()=>$('share').textContent='Kopiert ✓',()=>$('share').textContent=u)};
+function route(){const m=location.hash.match(/^#([A-Z]{4})(?:-(lead|chef|watch))?$/);
+  if(m&&m[2])start(m[1],m[2]);else{menu();if(m)$('code').value=m[1]}}
+addEventListener('hashchange',route);
+route();
+</script>
+</body>
+</html>
